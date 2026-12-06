@@ -21,6 +21,9 @@ All notable changes to ClaudexBar are documented here. This project follows
   IP (VPN switched node or dropped) falls back to the country rule.
 - The **Check Exit IP Now…** dialog shows the IP each service saw and the
   rule applied.
+- **The tray says `geo` when Paranoid Mode is holding requests.** After 5
+  held-back polls in a row the tray shows `geo` instead of dimmed figures;
+  the tooltip gives the reason and the last known figures with their time.
 
 ## [0.11.1] — 2026-11-18
 
