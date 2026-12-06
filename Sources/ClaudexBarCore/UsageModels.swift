@@ -177,8 +177,8 @@ public enum UsageError: Error, Equatable, Sendable {
     /// the pill to a status word.
     public var isTransient: Bool {
         switch self {
-        // Paranoid Mode keeps the last numbers on screen; the app dims them
-        // only after several blocked polls in a row.
+        // Paranoid Mode keeps the last numbers (the tray shows "geo" and
+        // offers them in its tooltip).
         case .network, .rateLimited, .server, .geoBlocked:
             return true
         // A block persists until the route changes; showing stale numbers
