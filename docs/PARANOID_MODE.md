@@ -166,9 +166,8 @@ The same result stays in the **Paranoid Mode** submenu, second line:
 | `Not checked yet` | No Claude/Codex request has needed a check since launch |
 
 In the provider list, a held-back Claude or Codex row shows **`geo`**. The
-tray keeps the last known figures for up to 5 held-back polls in a row, then
-shows **`geo`** in their place, so a glance at the menu bar tells you
-requests are on hold. Hover over it for the reason and the last known
+tray shows **`geo`** in place of the figures from the first held-back poll,
+so a glance at the menu bar tells you requests are on hold. Hover over it for the reason and the last known
 figures with their time. The first successful request brings the figures
 back.
 

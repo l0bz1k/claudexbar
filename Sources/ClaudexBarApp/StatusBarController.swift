@@ -51,9 +51,6 @@ final class StatusBarController: NSObject {
     /// Last error written to the log per provider, so a persistent condition
     /// (e.g. a provider with no key configured) is logged once, not every poll.
     private var lastLoggedError: [ProviderID: String] = [:]
-    /// Polls in a row that Paranoid Mode held back, per provider; any request
-    /// that actually goes out resets it.
-    private var geoBlockStreak: [ProviderID: Int] = [:]
     /// Latest gate result, for the Paranoid Mode menu's status line.
     private var lastGeoCheck: GeoCheck?
     private var opencodeFreeProbeInFlight = false
@@ -283,7 +280,6 @@ final class StatusBarController: NSObject {
                     evaluateResetNotifications(provider: provider, resets: snapshot.resets)
                     evaluateCreditNotifications(provider: provider, credit: snapshot.credit)
                     errors[provider] = nil
-                    geoBlockStreak[provider] = nil
                     // After rate limits, speed back up one step per success
                     // instead of jumping straight to the base interval (which
                     // just runs into the limit again — Claude's usage endpoint
@@ -300,11 +296,6 @@ final class StatusBarController: NSObject {
                     handleAutoStart(provider: provider, snapshot: snapshot)
                 case .failure(let error):
                     errors[provider] = error
-                    if case .geoBlocked = error {
-                        geoBlockStreak[provider, default: 0] += 1
-                    } else {
-                        geoBlockStreak[provider] = nil
-                    }
                     var message = error.sanitizedDescription
                     if case .rateLimited = error {
                         let strikes = (rateLimitBackoff[provider]?.strikes ?? 0) + 1
@@ -339,9 +330,6 @@ final class StatusBarController: NSObject {
         switch errors[provider] {
         case nil: return true
         case .rateLimited?: return now.timeIntervalSince(snapshot.fetchedAt) < 15 * 60
-        // Paranoid Mode: the reading counts as current until several polls
-        // in a row were held back.
-        case .geoBlocked?: return (geoBlockStreak[provider] ?? 0) < ParanoidMode.staleAfterBlockedPolls
         default: return false
         }
     }
@@ -623,10 +611,10 @@ final class StatusBarController: NSObject {
         // right now (network, rate limit, server hiccup), or nothing has
         // answered since launch yet. Full opacity returns with fresh data.
         let error = errors[activeProvider]
-        // Paranoid Mode has held requests back for several polls in a row:
-        // say so in the tray ("geo") rather than dimming figures that can't
-        // be refreshed; the last known figures move to the tooltip.
-        if case .geoBlocked(let summary)? = error, !isCurrent(activeProvider) {
+        // Paranoid Mode is holding requests back: say so in the tray ("geo")
+        // from the first held-back poll, rather than showing figures that
+        // can't be refreshed; the last known figures move to the tooltip.
+        if case .geoBlocked(let summary)? = error {
             button.image = StatusPillRenderer.image(provider: activeProvider, status: "geo")
             var tip = "\(activeProvider.displayName): Paranoid Mode is holding requests — \(summary)"
             if let snapshot = snapshots[activeProvider] {
@@ -655,11 +643,6 @@ final class StatusBarController: NSObject {
                 clock.dateFormat = "d MMM HH:mm"
                 let why = error.map { $0.sanitizedDescription } ?? "waiting for the first answer since launch"
                 tip = "Last known data, as of \(clock.string(from: snapshot.fetchedAt)) — \(why)\n" + tip
-            } else if case .geoBlocked(let summary)? = error {
-                let clock = DateFormatter()
-                clock.dateFormat = "HH:mm"
-                let streak = geoBlockStreak[activeProvider] ?? 0
-                tip = "As of \(clock.string(from: snapshot.fetchedAt)) — Paranoid Mode is holding requests (\(summary)); \(streak) of \(ParanoidMode.staleAfterBlockedPolls) blocked polls before the tray shows geo\n" + tip
             } else if error == .rateLimited {
                 let clock = DateFormatter()
                 clock.dateFormat = "HH:mm"
@@ -1677,7 +1660,6 @@ final class StatusBarController: NSObject {
     }
 
     private func paranoidSettingsChanged() {
-        geoBlockStreak = [:]
         Task { [weak self] in
             await ParanoidMode.gate.invalidate()
             await MainActor.run {
