@@ -11,9 +11,9 @@ enum ParanoidMode {
         sources: GeoGate.defaultSources(ipinfoToken: { ParanoidMode.ipinfoToken.current })
     )
 
-    /// Blocked polls in a row after which the tray marks its numbers as no
-    /// longer current (dimmed). Until then the last reading stays at full
-    /// opacity and only the menu row says "geo".
+    /// Blocked polls in a row after which the tray swaps its figures for
+    /// "geo". Until then the last reading stays in the tray at full opacity
+    /// and only the menu row says "geo".
     static let staleAfterBlockedPolls = 5
 
     /// An HTTP client for a provider whose traffic Paranoid Mode guards.

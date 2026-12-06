@@ -623,6 +623,20 @@ final class StatusBarController: NSObject {
         // right now (network, rate limit, server hiccup), or nothing has
         // answered since launch yet. Full opacity returns with fresh data.
         let error = errors[activeProvider]
+        // Paranoid Mode has held requests back for several polls in a row:
+        // say so in the tray ("geo") rather than dimming figures that can't
+        // be refreshed; the last known figures move to the tooltip.
+        if case .geoBlocked(let summary)? = error, !isCurrent(activeProvider) {
+            button.image = StatusPillRenderer.image(provider: activeProvider, status: "geo")
+            var tip = "\(activeProvider.displayName): Paranoid Mode is holding requests — \(summary)"
+            if let snapshot = snapshots[activeProvider] {
+                let clock = DateFormatter()
+                clock.dateFormat = "d MMM HH:mm"
+                tip += "\nLast known data, as of \(clock.string(from: snapshot.fetchedAt)):\n" + tooltip(for: activeProvider, snapshot: snapshot, now: Date())
+            }
+            button.toolTip = tip
+            return
+        }
         if let snapshot = snapshots[activeProvider], error == nil || error!.isTransient {
             let now = Date()
             let stale = !isCurrent(activeProvider)
@@ -645,7 +659,7 @@ final class StatusBarController: NSObject {
                 let clock = DateFormatter()
                 clock.dateFormat = "HH:mm"
                 let streak = geoBlockStreak[activeProvider] ?? 0
-                tip = "As of \(clock.string(from: snapshot.fetchedAt)) — Paranoid Mode is holding requests (\(summary)); \(streak) of \(ParanoidMode.staleAfterBlockedPolls) blocked polls before the reading is marked stale\n" + tip
+                tip = "As of \(clock.string(from: snapshot.fetchedAt)) — Paranoid Mode is holding requests (\(summary)); \(streak) of \(ParanoidMode.staleAfterBlockedPolls) blocked polls before the tray shows geo\n" + tip
             } else if error == .rateLimited {
                 let clock = DateFormatter()
                 clock.dateFormat = "HH:mm"

@@ -166,9 +166,11 @@ The same result stays in the **Paranoid Mode** submenu, second line:
 | `Not checked yet` | No Claude/Codex request has needed a check since launch |
 
 In the provider list, a held-back Claude or Codex row shows **`geo`**. The
-tray keeps the last known figures at full brightness for up to 5 held-back
-polls in a row, then dims them to show they're no longer current; the tooltip
-says why and since when. The first successful request brings everything back.
+tray keeps the last known figures for up to 5 held-back polls in a row, then
+shows **`geo`** in their place, so a glance at the menu bar tells you
+requests are on hold. Hover over it for the reason and the last known
+figures with their time. The first successful request brings the figures
+back.
 
 When a GeoIP quota runs out you also get **one notification per day** (UTC),
 and the log (**⌥ → Open Logs…**) gets one line saying which service hit its
