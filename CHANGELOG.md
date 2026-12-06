@@ -3,7 +3,7 @@
 All notable changes to ClaudexBar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.12.0] — 2026-12-06
 
 ### Changed
 - **Paranoid Mode: three GeoIP sources, majority decides.** GeoJS
