@@ -3,7 +3,7 @@
 All notable changes to ClaudexBar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.13.0] — 2026-12-24
 
 ### Added
 - **A second AI Golden Hour** (Auto-start 5h Session → Add Second Golden
