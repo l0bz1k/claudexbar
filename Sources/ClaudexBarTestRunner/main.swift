@@ -2624,7 +2624,63 @@ func testTrustedExitIPPassesWhateverTheCountry() throws {
     try expect(onlyTrusted.consensusIP == ip, "consensus IP for 'Trust Current Exit IP'")
 }
 
+// MARK: - v0.13.0: second golden hour
+
+func testTwoGoldenHoursSpacing() throws {
+    let five: TimeInterval = 5 * 3600
+    let two = GoldenHour(hour: 14, minute: 0)
+    try expect(two.isCompatible(with: GoldenHour(hour: 19, minute: 0), windowDuration: five), "exactly one window apart")
+    try expect(!two.isCompatible(with: GoldenHour(hour: 18, minute: 59), windowDuration: five), "a minute short")
+    try expect(!GoldenHour(hour: 23, minute: 0).isCompatible(with: GoldenHour(hour: 3, minute: 0), windowDuration: five), "4 h across midnight")
+    try expect(GoldenHour(hour: 22, minute: 0).isCompatible(with: GoldenHour(hour: 3, minute: 0), windowDuration: five), "5 h across midnight")
+    try expect(!two.isCompatible(with: two, windowDuration: five), "the same time twice")
+}
+
+func testTwoGoldenHoursBothHitEveryDay() throws {
+    let five: TimeInterval = 5 * 3600
+    for (a, b) in [(14, 19), (12, 20), (9, 21), (2, 21)] {
+        let golden = [GoldenHour(hour: a, minute: 0), GoldenHour(hour: b, minute: 0)]
+        var now = msk(1, 0)
+        var resets: Set<Date> = []
+        while now < msk(6, 0) {
+            switch GoldenHourPlanner.decide(golden: golden, windowDuration: five, now: now, calendar: moscow) {
+            case .anchorNow: now = now.addingTimeInterval(five); resets.insert(now)
+            case .holdUntil(let at): now = at
+            }
+        }
+        for day in 2...5 {
+            try expect(resets.contains(msk(day, a)) && resets.contains(msk(day, b)), "\(a):00 and \(b):00 both hit on day \(day)")
+        }
+    }
+}
+
+func testTwoGoldenHoursHandoverAndLateness() throws {
+    let five: TimeInterval = 5 * 3600
+    let golden = [GoldenHour(hour: 14, minute: 0), GoldenHour(hour: 19, minute: 0)]
+    func missed(reset: Date, now: Date) -> Bool {
+        GoldenHourPlanner.isMissed(golden: golden, windowDuration: five, runningWindowResetsAt: reset, now: now, calendar: moscow)
+    }
+    // 14:00 is both the first reset and the second one's anchor time.
+    try expect(!missed(reset: msk(2, 14, 3), now: msk(2, 14, 1)), "the first window ending a few minutes late doesn't cost 19:00")
+    try expect(missed(reset: msk(2, 16), now: msk(2, 14, 1)), "a window running until 16:00 does")
+
+    // Overslept 09:00: starting at 11:00 would run to 16:00 and cost 19:00 too.
+    try expect(GoldenHourPlanner.decide(golden: golden, windowDuration: five, now: msk(2, 11), calendar: moscow) == .holdUntil(msk(2, 14)), "late for 14:00: aim for 19:00")
+    let far = [GoldenHour(hour: 14, minute: 0), GoldenHour(hour: 22, minute: 0)]
+    try expect(GoldenHourPlanner.decide(golden: far, windowDuration: five, now: msk(2, 11), calendar: moscow) == .anchorNow, "11:00–16:00 fits before the 17:00 anchor")
+
+    // What the "can't make it" notification names as next.
+    try expect(GoldenHourPlanner.nextReachable(golden, windowDuration: five, from: msk(2, 12), calendar: moscow).reset == msk(2, 19), "window over at 12:00: 19:00 today")
+    try expect(GoldenHourPlanner.nextReachable(golden, windowDuration: five, from: msk(2, 16), calendar: moscow).reset == msk(3, 14), "window over at 16:00: tomorrow 14:00")
+    try expect(GoldenHourPlanner.nextReachable(golden, windowDuration: five, from: msk(2, 14, 10), calendar: moscow).reset == msk(2, 19), "exactly at the tolerance still counts")
+    let slept = GoldenHourPlanner.sleptThroughAnchor(golden: golden, windowDuration: five, lastSeen: msk(2, 7), now: msk(2, 15), calendar: moscow)
+    try expect(slept?.reset == msk(2, 19), "slept through both anchors: one report, for the latest")
+}
+
 let tests: [(String, () throws -> Void)] = [
+    ("two golden hours: spacing", testTwoGoldenHoursSpacing),
+    ("two golden hours both hit every day", testTwoGoldenHoursBothHitEveryDay),
+    ("two golden hours: hand-over and lateness", testTwoGoldenHoursHandoverAndLateness),
     ("IP address normalization", testIPAddressNormalization),
     ("GeoIP sources report the exit IP", testGeoSourcesReportTheExitIP),
     ("two of three sources decide", testTwoOfThreeSourcesDecide),

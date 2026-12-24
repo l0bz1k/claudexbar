@@ -385,9 +385,9 @@ final class StatusBarController: NSObject {
         // anchor time is held until then, so the reset lands on the golden
         // time. Windows that fit earlier run as usual.
         var goldenTarget: Date?
-        if let golden = activeGoldenHour, let duration = snapshot.primary?.windowDuration {
+        if let golden = activeGoldenHours, let duration = snapshot.primary?.windowDuration {
             let now = Date()
-            let plan = GoldenHourPlanner.anchorTime(golden, windowDuration: duration, after: now)
+            let plan = GoldenHourPlanner.nextReachable(golden, windowDuration: duration, from: now)
             switch GoldenHourPlanner.decide(golden: golden, windowDuration: duration, now: now) {
             case .holdUntil(let anchorAt):
                 scheduleGoldenAnchor(provider: provider, at: anchorAt)
@@ -397,14 +397,9 @@ final class StatusBarController: NSObject {
                 }
                 return
             case .anchorNow:
-                // Late by more than the tolerance (asleep at the anchor
-                // time): the reset won't land on the golden time, so it's an
-                // ordinary anchor — the miss was reported on wake.
-                if now >= plan.anchor, !GoldenHourPlanner.isLateAnchor(golden: golden, windowDuration: duration, now: now) {
-                    goldenTarget = plan.reset
-                } else if now >= plan.anchor {
-                    logger.log(provider: provider, message: "golden hour: anchor time \(Self.clock(plan.anchor)) passed while asleep — anchoring as usual, reset at \(Self.clock(now.addingTimeInterval(duration)))")
-                }
+                // Before the anchor time this is an ordinary window that fits
+                // in; a golden time already out of reach was reported.
+                if now >= plan.anchor { goldenTarget = plan.reset }
             }
         }
 
@@ -470,8 +465,18 @@ final class StatusBarController: NSObject {
     /// about a minute instead of waiting for the periodic poll cadence plus
     /// the multi-sample idle debounce to notice after the fact. Re-arming is
     /// skipped if a timer for this same boundary is already scheduled.
-    private var activeGoldenHour: GoldenHour? {
-        settings.goldenHourEnabled ? settings.goldenHour : nil
+    private var activeGoldenHours: [GoldenHour]? {
+        let hours = settings.goldenHours
+        return settings.goldenHourEnabled && !hours.isEmpty ? hours : nil
+    }
+
+    /// "19:00", or "14:00 tomorrow" when it isn't today.
+    private static func dayAndClock(_ date: Date) -> String {
+        if Calendar.current.isDateInToday(date) { return clock(date) }
+        if Calendar.current.isDateInTomorrow(date) { return "\(clock(date)) tomorrow" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "d MMM HH:mm"
+        return formatter.string(from: date)
     }
 
     private static func clock(_ date: Date) -> String {
@@ -508,11 +513,11 @@ final class StatusBarController: NSObject {
     /// carry on with the regular schedule until the next day.
     private func checkGoldenHourMissed(provider: ProviderID, snapshot: UsageSnapshot) {
         let now = Date()
-        if let golden = activeGoldenHour, let duration = snapshot.primary?.windowDuration {
+        if let golden = activeGoldenHours, let duration = snapshot.primary?.windowDuration {
             checkGoldenHourSleptThrough(provider: provider, golden: golden, duration: duration, snapshot: snapshot, now: now)
             settings.setGoldenLastSeen(now, for: provider)
         }
-        guard let golden = activeGoldenHour,
+        guard let golden = activeGoldenHours,
               let window = snapshot.primary,
               let duration = window.windowDuration,
               let reset = window.resetAt,
@@ -525,21 +530,21 @@ final class StatusBarController: NSObject {
             return
         }
         guard settings.goldenMissNotifiedFor(provider) != plan.reset,
-              settings.goldenMissNotifiedFor(provider) != plan.reset,
               GoldenHourPlanner.isMissed(golden: golden, windowDuration: duration, runningWindowResetsAt: reset, now: now) else { return }
         settings.setGoldenMissNotifiedFor(plan.reset, for: provider)
-        logger.log(provider: provider, message: "golden hour: \(Self.clock(plan.reset)) not reachable today — the running window resets at \(Self.clock(reset))")
+        logger.log(provider: provider, message: "golden hour: \(Self.clock(plan.reset)) not reachable — the running window resets at \(Self.clock(reset))")
         guard notificationsAvailable else { return }
         let content = UNMutableNotificationContent()
         content.title = "AI Golden Hour"
-        content.body = "\(provider.displayName) can’t reset at \(Self.clock(plan.reset)) today: a window is already running and resets at \(Self.clock(reset)). Back on schedule tomorrow."
+        let next = GoldenHourPlanner.nextReachable(golden, windowDuration: duration, from: reset)
+        content.body = "\(provider.displayName) can’t reset at \(Self.clock(plan.reset)): a window is already running and resets at \(Self.clock(reset)). Next golden hour: \(Self.dayAndClock(next.reset))."
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "golden-miss-\(provider.rawValue)", content: content, trigger: nil))
     }
 
     /// The Mac was asleep (or the app not running) at the anchor time, so
     /// the window couldn't be started on time: say so once, then carry on
     /// with the regular schedule.
-    private func checkGoldenHourSleptThrough(provider: ProviderID, golden: GoldenHour, duration: TimeInterval, snapshot: UsageSnapshot, now: Date) {
+    private func checkGoldenHourSleptThrough(provider: ProviderID, golden: [GoldenHour], duration: TimeInterval, snapshot: UsageSnapshot, now: Date) {
         guard let target = GoldenHourPlanner.sleptThroughAnchor(golden: golden, windowDuration: duration, lastSeen: settings.goldenLastSeen(provider), now: now),
               settings.goldenAnchoredFor(provider) != target.reset,
               settings.goldenMissNotifiedFor(provider) != target.reset else { return }
@@ -555,9 +560,11 @@ final class StatusBarController: NSObject {
         guard notificationsAvailable else { return }
         let content = UNMutableNotificationContent()
         content.title = "AI Golden Hour"
+        let running = snapshot.primary.flatMap { UsageFormatter.hasStarted($0, now: now) ? $0.resetAt : nil }
+        let next = GoldenHourPlanner.nextReachable(golden, windowDuration: duration, from: max(now, running ?? now))
         content.body = passed
-            ? "\(provider.displayName) missed the \(Self.clock(target.reset)) reset: the Mac was asleep at \(Self.clock(target.anchor)), when the window had to start. Back on schedule next time."
-            : "\(provider.displayName) won’t reset at \(Self.clock(target.reset)): the Mac was asleep at \(Self.clock(target.anchor)), when the window had to start, so it resets later today."
+            ? "\(provider.displayName) missed the \(Self.clock(target.reset)) reset: the Mac was asleep at \(Self.clock(target.anchor)), when the window had to start. Next golden hour: \(Self.dayAndClock(next.reset))."
+            : "\(provider.displayName) won’t reset at \(Self.clock(target.reset)): the Mac was asleep at \(Self.clock(target.anchor)), when the window had to start. Next golden hour: \(Self.dayAndClock(next.reset))."
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "golden-miss-\(provider.rawValue)", content: content, trigger: nil))
     }
 
@@ -1106,14 +1113,27 @@ final class StatusBarController: NSObject {
             keyEquivalent: "",
             target: self
         ))
-        if let golden = activeGoldenHour {
+        if settings.goldenHour != nil {
+            submenu.addItem(NSMenuItem(
+                title: settings.secondGoldenHour.map { "Second Golden Hour: \($0.label)…" } ?? "Add Second Golden Hour…",
+                action: #selector(chooseSecondGoldenHour),
+                keyEquivalent: "",
+                target: self
+            ))
+            if settings.secondGoldenHour != nil {
+                submenu.addItem(NSMenuItem(title: "Remove Second Golden Hour", action: #selector(removeSecondGoldenHour), keyEquivalent: "", target: self))
+            }
+        }
+        if let golden = activeGoldenHours {
             for provider in ProviderID.displayOrder where settings.autoStartEnabled(for: provider) {
                 guard let duration = snapshots[provider]?.primary?.windowDuration else { continue }
-                let plan = GoldenHourPlanner.anchorTime(golden, windowDuration: duration, after: Date())
-                let line = NSMenuItem(title: "\(provider.displayName): anchor \(Self.clock(plan.anchor)) → 100% at \(Self.clock(plan.reset))", action: nil, keyEquivalent: "")
-                line.isEnabled = false
-                line.indentationLevel = 1
-                submenu.addItem(line)
+                for time in golden {
+                    let plan = GoldenHourPlanner.anchorTime(time, windowDuration: duration, after: Date())
+                    let line = NSMenuItem(title: "\(provider.displayName): anchor \(Self.clock(plan.anchor)) → 100% at \(Self.clock(plan.reset))", action: nil, keyEquivalent: "")
+                    line.isEnabled = false
+                    line.indentationLevel = 1
+                    submenu.addItem(line)
+                }
             }
         }
 
@@ -1138,35 +1158,101 @@ final class StatusBarController: NSObject {
         settings.goldenHourEnabled.toggle()
         if settings.goldenHourEnabled { enableAutoStartForGoldenHour() }
         resetGoldenHourSchedule()
-        logger.log(provider: activeProvider, message: "golden hour: \(settings.goldenHourEnabled ? "on at \(settings.goldenHour?.label ?? "?")" : "off")")
+        logger.log(provider: activeProvider, message: "golden hour: \(settings.goldenHourEnabled ? "on at \(settings.goldenHoursLabel)" : "off")")
         refreshAll()
     }
 
     @objc private func chooseGoldenHour() {
-        NSApp.activate(ignoringOtherApps: true)
-        let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 120, height: 26))
-        picker.datePickerStyle = .textFieldAndStepper
-        picker.datePickerElements = .hourMinute
         // Suggest the earliest time that can shift the next reset: 5 h + 1 min.
-        picker.dateValue = Date().addingTimeInterval(5 * 60 * 60 + 60)
+        guard let time = pickGoldenHour(
+            title: "AI Golden Hour",
+            text: "Every day at this time, session limits come back to 100%.\n\n"
+                + "A window resets a fixed time after it starts (5 h for Claude), so ClaudexBar anchors it that much earlier. "
+                + "Windows that fit before then still run as usual; if this time is less than a window away, it starts working tomorrow.\n\n"
+                + "Tip: a time on a 10-minute mark (14:00, 14:10) lands exactly; otherwise the reset comes a few minutes early.",
+            suggestion: Date().addingTimeInterval(5 * 60 * 60 + 60),
+            other: settings.secondGoldenHour
+        ) else { return }
+        settings.goldenHour = time
+        goldenHoursChanged()
+    }
 
-        let alert = NSAlert()
-        alert.messageText = "AI Golden Hour"
-        alert.informativeText = "Every day at this time, session limits come back to 100%.\n\n"
-            + "A window resets a fixed time after it starts (5 h for Claude), so ClaudexBar anchors it that much earlier. "
-            + "Windows that fit before then still run as usual; if this time is less than a window away, it starts working tomorrow.\n\n"
-            + "Tip: a time on a 10-minute mark (14:00, 14:10) lands exactly; otherwise the reset comes a few minutes early."
-        alert.accessoryView = picker
-        alert.addButton(withTitle: "Set")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+    @objc private func chooseSecondGoldenHour() {
+        guard let first = settings.goldenHour else { return }
+        let length = goldenWindowDuration
+        let suggested = settings.secondGoldenHour ?? GoldenHour(minutesSinceMidnight: first.minutesSinceMidnight + Int(length / 60))
+        let hours = Self.hoursLabel(length)
+        guard let time = pickGoldenHour(
+            title: "Second Golden Hour",
+            text: "Session limits also come back to 100% at this time, every day.\n\n"
+                + "It has to be at least \(hours) from the first one (\(first.label)): that's how long a window runs.\n\n"
+                + "Exactly \(hours) after it works best: the window that starts at one golden hour ends at the other. "
+                + "With a longer gap, a window you start by working right after the first one can still be running when the second one's has to start.",
+            suggestion: Calendar.current.date(bySettingHour: suggested.hour, minute: suggested.minute, second: 0, of: Date()) ?? Date(),
+            other: first
+        ) else { return }
+        settings.secondGoldenHour = time
+        goldenHoursChanged()
+    }
 
-        let components = Calendar.current.dateComponents([.hour, .minute], from: picker.dateValue)
-        settings.goldenHour = GoldenHour(hour: components.hour ?? 0, minute: components.minute ?? 0)
+    @objc private func removeSecondGoldenHour() {
+        settings.secondGoldenHour = nil
+        resetGoldenHourSchedule()
+        logger.log(provider: activeProvider, message: "golden hour: second one removed, \(settings.goldenHourEnabled ? "on at \(settings.goldenHoursLabel)" : "off")")
+        refreshAll()
+    }
+
+    /// Asks for a time of day; asks again while it's too close to `other`.
+    private func pickGoldenHour(title: String, text: String, suggestion: Date, other: GoldenHour?) -> GoldenHour? {
+        var date = suggestion
+        while true {
+            NSApp.activate(ignoringOtherApps: true)
+            let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 120, height: 26))
+            picker.datePickerStyle = .textFieldAndStepper
+            picker.datePickerElements = .hourMinute
+            picker.dateValue = date
+
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = text
+            alert.accessoryView = picker
+            alert.addButton(withTitle: "Set")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+
+            date = picker.dateValue
+            let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+            let time = GoldenHour(hour: components.hour ?? 0, minute: components.minute ?? 0)
+            let length = goldenWindowDuration
+            guard let other, !time.isCompatible(with: other, windowDuration: length) else { return time }
+
+            let step = Int(length / 60)
+            let earliest = GoldenHour(minutesSinceMidnight: other.minutesSinceMidnight + step)
+            let latest = GoldenHour(minutesSinceMidnight: other.minutesSinceMidnight - step)
+            let error = NSAlert()
+            error.messageText = "\(time.label) is too close to \(other.label)"
+            error.informativeText = "A window runs \(Self.hoursLabel(length)), so the two golden hours must be at least that far apart. With one at \(other.label), the other can be any time from \(earliest.label) to \(latest.label)."
+            error.addButton(withTitle: "OK")
+            error.runModal()
+        }
+    }
+
+    /// The longest session window among the providers golden hours drive.
+    private var goldenWindowDuration: TimeInterval {
+        let eligible = ProviderID.allCases.filter { $0.isCodingCLI || settings.autoStartEnabled(for: $0) }
+        return eligible.compactMap { snapshots[$0]?.primary?.windowDuration }.max() ?? 5 * 60 * 60
+    }
+
+    private static func hoursLabel(_ duration: TimeInterval) -> String {
+        let minutes = Int(duration / 60)
+        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+
+    private func goldenHoursChanged() {
         settings.goldenHourEnabled = true
         enableAutoStartForGoldenHour()
         resetGoldenHourSchedule()
-        logger.log(provider: activeProvider, message: "golden hour: on at \(settings.goldenHour?.label ?? "?")")
+        logger.log(provider: activeProvider, message: "golden hour: on at \(settings.goldenHoursLabel)")
         refreshAll()
     }
 
