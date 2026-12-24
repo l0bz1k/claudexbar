@@ -165,6 +165,32 @@ final class AppSettings {
         }
     }
 
+    /// An optional second time of day; only used together with the first.
+    var secondGoldenHour: GoldenHour? {
+        get {
+            guard defaults.object(forKey: "secondGoldenHourMinutes") != nil else { return nil }
+            return GoldenHour(minutesSinceMidnight: defaults.integer(forKey: "secondGoldenHourMinutes"))
+        }
+        set {
+            if let newValue {
+                defaults.set(newValue.minutesSinceMidnight, forKey: "secondGoldenHourMinutes")
+            } else {
+                defaults.removeObject(forKey: "secondGoldenHourMinutes")
+            }
+        }
+    }
+
+    /// Every golden hour that is set, earliest in the day first.
+    var goldenHours: [GoldenHour] {
+        guard let first = goldenHour else { return [] }
+        return [first, secondGoldenHour].compactMap { $0 }
+            .sorted { $0.minutesSinceMidnight < $1.minutesSinceMidnight }
+    }
+
+    var goldenHoursLabel: String {
+        goldenHours.isEmpty ? "—" : goldenHours.map(\.label).joined(separator: " and ")
+    }
+
     /// The golden time a provider's window was last anchored for — so a window
     /// we started on purpose isn't reported as a miss.
     func goldenAnchoredFor(_ provider: ProviderID) -> Date? {

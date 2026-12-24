@@ -3,6 +3,20 @@
 All notable changes to ClaudexBar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **A second AI Golden Hour** (Auto-start 5h Session → Add Second Golden
+  Hour…): session windows reset to 100% at two times a day. The times must
+  be at least one window (5 h) apart in both directions, midnight included;
+  the picker says which times are possible.
+
+### Changed
+- After sleeping through a golden hour's anchor time, the next window is held
+  if starting it now would cost the following golden hour.
+- The "can't make it" notifications name the next golden hour that can still
+  be reached.
+
 ## [0.12.0] — 2026-12-06
 
 ### Changed

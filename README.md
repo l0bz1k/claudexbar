@@ -60,7 +60,8 @@ The OpenRouter and OpenCode keys are read from opencode's own store (`~/.local/s
 **AI Golden Hour** (opt-in)
 - Pick a time of day — every day at that time, your session windows reset to **100%**. A window resets a fixed time after it starts, so ClaudexBar anchors it that much earlier (09:00 for a 14:00 golden hour with 5-hour windows).
 - Windows that fit before then start as usual; only the one that would still be running at the anchor time is held until it. Works for any window length.
-- If you're already working at the anchor time, you get one notification that today's golden hour isn't reachable, and the regular schedule continues until tomorrow.
+- If you're already working at the anchor time, you get one notification that this golden hour isn't reachable, with the next one that is; the regular schedule continues until then.
+- **Add Second Golden Hour…** sets another time of day. The two must be at least one window apart (5 h for Claude and Codex), midnight included. Exactly one window apart works best, e.g. 14:00 and 19:00: the window that starts at one ends at the other. With a longer gap, a window you start by working right after the first can still be running when the second one's has to start.
 - Tip: choose a time on a 10-minute mark (14:00, 14:10) — Claude rounds a window's start to 10 minutes.
 
 **Paranoid Mode** (opt-in) — for VPN/proxy users who must never reach Claude or Codex from the wrong country. Full guide, including how to get the free IPinfo token: **[docs/PARANOID_MODE.md](docs/PARANOID_MODE.md)**.
